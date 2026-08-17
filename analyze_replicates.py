@@ -1,4 +1,3 @@
-#!/usr/bin/env zsh
 #!/usr/bin/env python3
 """Analyze 10-replicate GPU/CPU benchmark output logs or CPU scaling sweep."""
 
@@ -7,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 import numpy as np
+from scipy import stats
 
 STEP_TIMING_RE = re.compile(r"STEP_TIMING step=(\d+) solver=ML step_ms=([0-9.]+)")
 
@@ -25,94 +25,28 @@ def parse_log_file(log_path: Path):
                 timings.append(ms)
     return timings
 
-def analyze_scaling(jobs_info: list, csv_out: Path = None):
+def analyze_scaling(jobs_info: list, csv_out: Path = None, raw_csv_out: Path = None):
     """Analyze CPU scaling sweep across db_nodes = 1..8 and strategies."""
-    has_strat = any('strategy' in item or len(item.get('interface', '')) > 4 or item.get('variant') in ('dynamic', 'tpq_only', 'intra_only') for item in jobs_info)
-    
-    if has_strat:
-        # Group by (db_nodes, strategy)
-        results = {}  # (db_nodes, strategy) -> list of per-run medians
-        for item in jobs_info:
-            db_nodes = int(item['rep']) if str(item['rep']).isdigit() else int(item['interface'])
-            strat = item['variant']
-            job_id = item['job_id']
-            key = (db_nodes, strat)
-            if key not in results:
-                results[key] = []
-            
-            log_paths = [
-                Path(f"logs/mini_app_output_{job_id}.txt"),
-                Path(f"../mini_app/logs/mini_app_output_{job_id}.txt"),
-                Path(f"output_{job_id}.txt"),
-                Path(f"../mini_app/output_{job_id}.txt"),
-            ]
-            timings = []
-            for p in log_paths:
-                t = parse_log_file(p)
-                if t:
-                    timings = t
-                    break
-            if timings:
-                results[key].append({
-                    'job_id': job_id,
-                    'run_median': float(np.median(timings)),
-                    'tpq': item.get('tpq', '-'),
-                    'intra': item.get('intra', '-')
-                })
+    dataset = {}  # (db_nodes, strategy) -> list of raw step timings
+    job_medians = {}  # (db_nodes, strategy) -> list of per-job medians
+    raw_rows = ["job_id,replicate,db_nodes,strategy,tpq,intra,step_ms"]
 
-        print("\n" + "="*95)
-        print(" 96-CORE EXCLUSIVE CPU ML SCALING BENCHMARK (96 Solver Ranks, 1440x960, Perfect Tags)")
-        print("="*95)
-        print(f"{'DB Nodes':<10} | {'Strategy':<15} | {'Runs':<5} | {'Median ms':<12} | {'Mean ms':<12} | {'StdDev ms':<10} | {'Speedup vs 1N':<15}")
-        print("-" * 95)
+    for item in jobs_info:
+        try:
+            db_nodes = int(item['interface'])
+        except (ValueError, TypeError):
+            db_nodes = int(item['rep']) if str(item['rep']).isdigit() else 1
 
-        baseline_median = None
-        if (1, 'dynamic') in results and results[(1, 'dynamic')]:
-            baseline_median = float(np.median([r['run_median'] for r in results[(1, 'dynamic')]]))
-
-        all_keys = sorted(results.keys(), key=lambda x: (x[0], x[1]))
-        csv_rows = ["db_nodes,strategy,count,median_ms,mean_ms,std_ms,speedup_vs_1node"]
-
-        for db_nodes, strat in all_keys:
-            runs = results[(db_nodes, strat)]
-            if not runs:
-                continue
-            medians = [r['run_median'] for r in runs]
-            med = float(np.median(medians))
-            mean_val = float(np.mean(medians))
-            std_val = float(np.std(medians, ddof=1)) if len(medians) > 1 else 0.0
-            speedup = (baseline_median / med) if (baseline_median and med > 0) else 1.0
-
-            print(f"{db_nodes:<10} | {strat:<15} | {len(medians):<5} | {med:<12.2f} | {mean_val:<12.2f} | {std_val:<10.2f} | {speedup:<15.2f}x")
-            csv_rows.append(f"{db_nodes},{strat},{len(medians)},{med:.2f},{mean_val:.2f},{std_val:.2f},{speedup:.2f}")
-
-        print("=" * 95)
-
-        if csv_out:
-            csv_out.write_text("\n".join(csv_rows) + "\n")
-            print(f"[+] Summary CSV written to {csv_out}")
-        return
-
-    # Standard simple scaling
-    has_tpq = any('tpq' in item for item in jobs_info)
-    print("\n" + "="*85)
-    if has_tpq:
-        print(" CPU DYNAMIC TPQ / INTRA-OP ML SCALING BENCHMARK (24 Ranks, 216x144, Perfect Tags)")
-        print("="*85)
-        print(f"{'DB Nodes':<10} | {'TPQ':<6} | {'Intra Threads':<13} | {'Job ID':<10} | {'Median ms':<12} | {'Speedup vs 1 Node':<20}")
-    else:
-        print(" CPU ML SCALING BENCHMARK (24 Solver Ranks, 216x144, Perfect {...} Tags)")
-        print("="*85)
-        print(f"{'DB Nodes':<10} | {'Job ID':<10} | {'Median ms':<12} | {'Mean ms':<12} | {'Speedup vs 1 Node':<20}")
-    print("-" * 85)
-
-    baseline_median = None
-
-    for item in sorted(jobs_info, key=lambda x: int(x['rep'])):
-        db_nodes = int(item['rep'])
+        strat = item['variant']
         job_id = item['job_id']
-        tpq_str = item.get('tpq', '-').replace('tpq=', '')
-        intra_str = item.get('intra', '-').replace('intra=', '')
+        rep = item.get('rep', 1)
+        tpq = item.get('tpq', '-')
+        intra = item.get('intra', '-')
+
+        key = (db_nodes, strat)
+        if key not in dataset:
+            dataset[key] = []
+            job_medians[key] = []
 
         log_paths = [
             Path(f"logs/mini_app_output_{job_id}.txt"),
@@ -126,34 +60,65 @@ def analyze_scaling(jobs_info: list, csv_out: Path = None):
             if t:
                 timings = t
                 break
-
         if timings:
-            med = float(np.median(timings))
-            mean_val = float(np.mean(timings))
-            if baseline_median is None:
-                baseline_median = med
-            speedup = (baseline_median / med) if (baseline_median and med > 0) else 1.0
-            
-            if has_tpq:
-                print(f"{db_nodes:<10} | {tpq_str:<6} | {intra_str:<13} | {job_id:<10} | {med:<12.2f} | {speedup:<20.2f}x")
-            else:
-                print(f"{db_nodes:<10} | {job_id:<10} | {med:<12.2f} | {mean_val:<12.2f} | {speedup:<20.2f}x")
-        else:
-            if has_tpq:
-                print(f"{db_nodes:<10} | {tpq_str:<6} | {intra_str:<13} | {job_id:<10} | {'Pending/No Log':<12} | {'-':<20}")
-            else:
-                print(f"{db_nodes:<10} | {job_id:<10} | {'Pending/No Log':<12} | {'-':<12} | {'-':<20}")
+            dataset[key].extend(timings)
+            job_medians[key].append(float(np.median(timings)))
+            for ms in timings:
+                raw_rows.append(f"{job_id},{rep},{db_nodes},{strat},{tpq},{intra},{ms:.2f}")
 
-    print("=" * 85)
+    if raw_csv_out:
+        raw_csv_out.write_text("\n".join(raw_rows) + "\n")
+        print(f"[+] Raw 12-sample dataset written to {raw_csv_out}")
+
+    print("\n" + "="*115)
+    print(" 96-CORE EXCLUSIVE CPU ML SCALING BENCHMARK (FORCED IDEAL {...} TAG DISTRIBUTION)")
+    print("="*115)
+
+    baseline_samples = dataset.get((1, 'dynamic'), [])
+    baseline_median = float(np.median(baseline_samples)) if baseline_samples else None
+
+    for strat in ['dynamic', 'intra_only', 'tpq_only']:
+        strat_title = {
+            'dynamic': '1. DYNAMIC BALANCED STRATEGY (TPQ * Intra = 96)',
+            'intra_only': '2. INTRA-OP-ONLY BASELINE (TPQ = 1, Intra = 96)',
+            'tpq_only': '3. TPQ-ONLY BASELINE (TPQ = 96, Intra = 1)',
+        }.get(strat, strat.upper())
+
+        print(f"\n--- {strat_title} ---")
+        print(f"{'Nodes':<6} | {'Samples':<8} | {'Median ms':<10} | {'Mean ms':<10} | {'StdDev ms':<9} | {'Q1 ms':<9} | {'Q3 ms':<9} | {'Low Whisker':<11} | {'Up Whisker':<11} | {'Welch p-val':<12} | {'Speedup':<8}")
+        print("-" * 115)
+
+        for n in range(1, 9):
+            key = (n, strat)
+            if key not in dataset or not dataset[key]:
+                continue
+            sm = dataset[key]
+            med = float(np.median(sm))
+            mean_val = float(np.mean(sm))
+            std_val = float(np.std(sm, ddof=1)) if len(sm) > 1 else 0.0
+            q1 = float(np.percentile(sm, 25))
+            q3 = float(np.percentile(sm, 75))
+            iqr = q3 - q1
+            low_w = float(max(min(sm), q1 - 1.5 * iqr))
+            up_w = float(min(max(sm), q3 + 1.5 * iqr))
+
+            if key == (1, 'dynamic'):
+                p_str = "Baseline"
+            else:
+                _, p_val = stats.ttest_ind(baseline_samples, sm, equal_var=False)
+                p_str = f"{p_val:.2e}" if p_val >= 0.0001 else "<0.0001***"
+
+            speedup = (baseline_median / med) if (baseline_median and med > 0) else 1.0
+            print(f"{n:<6} | {len(sm):<8} | {med:<10.1f} | {mean_val:<10.1f} | {std_val:<9.1f} | {q1:<9.1f} | {q3:<9.1f} | {low_w:<11.1f} | {up_w:<11.1f} | {p_str:<12} | {speedup:<8.2f}x")
+
+    print("=" * 115)
 
 def analyze_job_mapping(jobs_info: list):
-    results = {}  # (interface, variant) -> list of per-run medians
-
+    results = {}
     for item in jobs_info:
         key = (item['interface'], item['variant'])
         if key not in results:
             results[key] = []
-        
         job_id = item['job_id']
         log_paths = [
             Path(f"logs/mini_app_output_{job_id}.txt"),
@@ -167,19 +132,14 @@ def analyze_job_mapping(jobs_info: list):
             if t:
                 timings = t
                 break
-        
         if timings:
-            run_median = float(np.median(timings))
             results[key].append({
                 'rep': item['rep'],
                 'job_id': job_id,
                 'timings': timings,
-                'run_median': run_median,
+                'run_median': float(np.median(timings)),
                 'run_mean': float(np.mean(timings))
             })
-        else:
-            print(f"Warning: No valid step timings found for job {job_id} ({item['interface']} {item['variant']} rep {item['rep']})", file=sys.stderr)
-
     return results
 
 def print_summary_tables(results: dict, title: str = "10-REPLICATE BENCHMARK RESULTS"):
@@ -194,15 +154,15 @@ def print_summary_tables(results: dict, title: str = "10-REPLICATE BENCHMARK RES
         ('cpp',    'natural',          'CMI SmartSim',    'Natural (no tags)'),
     ]
 
-    stats = {}
+    stats_dict = {}
     for interface, variant, name, mode in conditions:
         key = (interface, variant)
         runs = results.get(key, [])
         if not runs:
-            stats[key] = {'count': 0, 'median': 0, 'mean': 0, 'std': 0}
+            stats_dict[key] = {'count': 0, 'median': 0, 'mean': 0, 'std': 0}
             continue
         medians = [r['run_median'] for r in runs]
-        stats[key] = {
+        stats_dict[key] = {
             'count': len(medians),
             'median': float(np.median(medians)),
             'mean': float(np.mean(medians)),
@@ -213,14 +173,14 @@ def print_summary_tables(results: dict, title: str = "10-REPLICATE BENCHMARK RES
     print(f"{'Coupling Path':<20} | {'Mode':<22} | {'Runs':<5} | {'Median ms':<10} | {'Mean ms':<10} | {'StdDev ms':<10}")
     print("-" * 85)
     for interface, variant, name, mode in conditions:
-        st = stats[(interface, variant)]
+        st = stats_dict[(interface, variant)]
         print(f"{name:<20} | {mode:<22} | {st['count']:<5} | {st['median']:<10.2f} | {st['mean']:<10.2f} | {st['std']:<10.2f}")
     print("=" * 85)
 
     print("\nMEASURED OVERHEAD (Natural vs Tagged Control Medians):")
     for interface, name in [('direct', 'Direct SmartSim'), ('cpp', 'CMI SmartSim')]:
-        c_stat = stats.get((interface, 'balanced_control'), {})
-        n_stat = stats.get((interface, 'natural'), {})
+        c_stat = stats_dict.get((interface, 'balanced_control'), {})
+        n_stat = stats_dict.get((interface, 'natural'), {})
         if c_stat.get('median', 0) > 0 and n_stat.get('median', 0) > 0:
             overhead = ((n_stat['median'] / c_stat['median']) - 1.0) * 100.0
             print(f"  {name:20s}: Control = {c_stat['median']:.2f} ms | Natural = {n_stat['median']:.2f} ms | Overhead = {overhead:.2f}%")
@@ -229,6 +189,7 @@ def main():
     parser = argparse.ArgumentParser(description="Analyze replicate or scaling logs.")
     parser.add_argument("--job-list", type=Path, default=Path("gpu_replicates_jobs.txt"), help="Path to text file containing job submissions mapping")
     parser.add_argument("--csv-out", type=Path, default=None, help="Optional output CSV path")
+    parser.add_argument("--raw-csv-out", type=Path, default=Path("cpu_96core_raw_samples.csv"), help="Output path for raw samples")
     args = parser.parse_args()
 
     job_list_path = args.job_list
@@ -239,13 +200,11 @@ def main():
         filename = job_list_path.name.lower()
         jobs_info = []
         
-        # Check if CSV manifest
         if job_list_path.suffix == ".csv":
             lines = job_list_path.read_text().splitlines()
-            header = lines[0].split(',')
             for line in lines[1:]:
                 parts = line.strip().split(',')
-                if len(parts) >= 6:
+                if len(parts) >= 6 and parts[5].isdigit():
                     jobs_info.append({
                         'rep': parts[0],
                         'interface': parts[1],  # db_nodes
@@ -258,7 +217,6 @@ def main():
             for line in job_list_path.read_text().splitlines():
                 parts = line.strip().split()
                 if len(parts) >= 3:
-                    # Find numeric job id
                     job_id = None
                     for p in parts:
                         if p.isdigit() and len(p) >= 6:
@@ -279,7 +237,7 @@ def main():
         
         if "scaling" in filename or "suite" in filename or "96core" in filename or "pilot" in filename:
             csv_out = args.csv_out or Path("cpu_96core_scaling_summary.csv")
-            analyze_scaling(jobs_info, csv_out=csv_out)
+            analyze_scaling(jobs_info, csv_out=csv_out, raw_csv_out=args.raw_csv_out)
         else:
             if "cpu" in filename:
                 title = "10-Replicate CPU Benchmark Results (216x144, 24 Ranks, 6 DB Nodes / 24 Cores per Node)"
