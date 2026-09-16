@@ -128,7 +128,7 @@ M(k,n)
 \max_{0\le r<n}X_r
 $$
 
-and the relative imbalance factor by
+and the **load imbalance factor** by
 
 $$
 I(\boldsymbol X)
@@ -152,6 +152,51 @@ $$
 =
 \frac{\mathbb E[M(k,n)]}{L_{\mathrm{ideal}}}.
 $$
+
+### 3.1 Relation to Classical Parallel Load-Balancing Metrics
+
+In classical high-performance computing literature, **load balance** is traditionally defined as the ratio of average to maximum computation time:
+
+$$
+LB = \frac{\operatorname{avg}(t_{\mathrm{comp}})}{\max(t_{\mathrm{comp}})} \in (0, 1].
+$$
+
+In that context, the term **load imbalance** (or fractional load imbalance) is often defined as
+
+$$
+\lambda = 1 - LB = 1 - \frac{\operatorname{avg}(t_{\mathrm{comp}})}{\max(t_{\mathrm{comp}})} = \frac{\max(t_{\mathrm{comp}}) - \operatorname{avg}(t_{\mathrm{comp}})}{\max(t_{\mathrm{comp}})} \in [0, 1).
+$$
+
+Here, $\lambda = 0$ corresponds to perfect balance, and $\lambda$ is strictly bounded in $[0, 1)$, quantifying the fraction of total parallel compute capacity lost to waiting at synchronization barriers.
+
+In contrast, its reciprocal
+
+$$
+\frac{1}{LB} = \frac{\max(t_{\mathrm{comp}})}{\operatorname{avg}(t_{\mathrm{comp}})} \ge 1
+$$
+
+is naturally an **imbalance factor** (or **imbalance ratio**): a value of $1.0$ indicates perfect balance, while $1.25$ indicates that the slowest process computes $25\%$ longer than average.
+
+For a discrete allocation of $k$ requests across $n$ resources, the average occupancy is $\bar{X} = k/n$, while the best achievable integer peak load is $L_{\mathrm{ideal}} = \lceil k/n \rceil$. Our discrete metric
+
+$$
+I(\boldsymbol X) = \frac{M(k,n)}{L_{\mathrm{ideal}}} \approx \frac{\max(X)}{\operatorname{avg}(X)} = \frac{1}{LB}
+$$
+
+is therefore a discrete **load imbalance factor**. We also define the corresponding **relative imbalance overhead** (penalty above the ideal allocation) as
+
+$$
+\Delta = I(\boldsymbol X) - 1 = \frac{M(k,n) - L_{\mathrm{ideal}}}{L_{\mathrm{ideal}}} \ge 0,
+$$
+
+typically reported as a percentage $(I - 1) \times 100\%$. When $n \mid k$, $L_{\mathrm{ideal}} = \bar{X}$, yielding the exact identities $I = 1/LB$ and $\lambda = (I - 1)/I$.
+
+To maintain clarity and avoid confusion with bounded fractional metrics $\lambda \in [0, 1)$, throughout this analysis we distinguish between:
+1. the **load imbalance factor** $I \ge 1.0$ (latency multiplier);
+2. the **relative imbalance overhead** $(I - 1) \times 100\%$ (percentage penalty above ideal); and
+3. the general phenomenon of **load imbalance** (skew in resource distribution).
+
+### 3.2 Exact Distribution via Generating Functions
 
 For general node probabilities $p_r$, the cumulative distribution of the maximum load can be written as
 
@@ -192,9 +237,9 @@ $$
 
 The coefficient can be evaluated exactly through truncated polynomial convolution or through the recurrence described by Ewens and Wilf [4].
 
-### 3.1 Interpretation as Execution-Time Imbalance
+### 3.3 Interpretation as Execution-Time Imbalance
 
-The relative imbalance factor is directly interpretable as a latency or makespan factor under the following service-model assumptions:
+The load imbalance factor is directly interpretable as a latency or makespan factor under the following service-model assumptions:
 
 1. the inference requests form a synchronized batch;
 2. their computational costs are approximately equal;
@@ -207,12 +252,16 @@ If each inference request requires approximately $\tau$ units of service time un
 $$
 T_{\mathrm{batch}}
 \approx
-\tau M(k,n).
+\tau M(k,n)
+=
+\tau L_{\mathrm{ideal}} I(\boldsymbol X)
+=
+T_{\mathrm{ideal}} \cdot I(\boldsymbol X).
 $$
 
-Without these assumptions, $I$ should be interpreted as a **request-count imbalance** rather than as a guaranteed runtime penalty.
+Without these assumptions, $I$ should be interpreted as a **request-count imbalance factor** rather than as a guaranteed runtime penalty.
 
-### 3.2 Example: $k=100$, $n=8$
+### 3.4 Example: $k=100$, $n=8$
 
 Consider a workflow in which 100 ranks issue $k=100$ concurrent inference requests across $n=8$ ML nodes. The ideal maximum load is
 
@@ -229,10 +278,13 @@ corresponding to four nodes receiving 13 requests and four nodes receiving 12 re
 Exact evaluation gives
 
 ```text
-Nodes (n)            : 8
-Inputs (k)           : 100
-Exact E[M]           : 17.746239
-Exact Imbalance E[I] : 1.365095
+Nodes (n)                   : 8
+Inputs (k)                  : 100
+Exact E[M]                  : 17.746239
+Exact Imbalance Factor E[I] : 1.365095
+Relative Overhead (E[I]-1)  : 36.51%
+Load Balance LB (1/E[I])    : 0.732550
+Fractional Imbalance (1-LB) : 0.267450
 ```
 
 Therefore,
@@ -253,9 +305,9 @@ $$
 1.365095.
 $$
 
-The expected peak request count is approximately $36.51\%$ above the ideal peak count. Under the service assumptions stated above, this corresponds to an expected critical-path factor of approximately $1.365$.
+The expected peak request count is approximately $36.51\%$ above the ideal peak count (a relative imbalance overhead of $0.3651$). Under the service assumptions stated above, this corresponds to an expected critical-path factor of approximately $1.365$.
 
-### 3.3 CLAIX-2023 Example: $k=96$, $n=8$
+### 3.5 CLAIX-2023 Example: $k=96$, $n=8$
 
 A CLAIX-2023 node contains 96 CPU cores, and each node in the ML segment additionally contains four NVIDIA H100 GPUs [7]. If 96 ranks each issue one inference request to $n=8$ ML nodes, then
 
@@ -276,10 +328,13 @@ $$
 Exact evaluation gives
 
 ```text
-Nodes (n)            : 8
-Inputs (k)           : 96
-Exact E[M]           : 17.144187
-Exact Imbalance E[I] : 1.428682
+Nodes (n)                   : 8
+Inputs (k)                  : 96
+Exact E[M]                  : 17.144187
+Exact Imbalance Factor E[I] : 1.428682
+Relative Overhead (E[I]-1)  : 42.87%
+Load Balance LB (1/E[I])    : 0.700000
+Fractional Imbalance (1-LB) : 0.300000
 ```
 
 Thus,
@@ -476,10 +531,11 @@ Requests per GPU stream           : 25
 Ideal maximum per GPU             : 4
 Single-stream expected maximum    : 5.839078
 Global expected maximum           : 6.965445
-Global relative imbalance factor  : 1.741361
+Global load imbalance factor E[I] : 1.741361
+Relative overhead (E[I]-1)        : 74.14%
 ```
 
-This does **not** imply that four-GPU execution is slower than execution on one processing resource per node. The absolute peak decreases from approximately $17.75$ node-level requests to approximately $6.97$ requests on the busiest GPU. Rather, the four-GPU allocation is farther from its own lower ideal baseline.
+This does **not** imply that four-GPU execution is slower than execution on one processing resource per node. The absolute peak decreases from approximately $17.75$ node-level requests to approximately $6.97$ requests on the busiest GPU. Rather, the four-GPU allocation is farther from its own lower ideal baseline (an expected relative imbalance overhead of $74.14\%$).
 
 ### 4.2 CLAIX-2023 Example: $k=96$, $n=8$, $g=4$
 
@@ -525,7 +581,7 @@ $$
 2.256325.
 $$
 
-The expected global peak request count is approximately $125.63\%$ above the ideal per-GPU peak.
+The expected global peak request count is approximately $125.63\%$ above the ideal per-GPU peak (a global load imbalance factor of $2.256$ or a relative overhead of $125.63\%$).
 
 ```text
 Configuration                     : n=8, k=96, g=4
@@ -533,7 +589,8 @@ Requests per GPU stream           : 24
 Ideal maximum per GPU             : 3
 Single-stream expected maximum    : 5.662038
 Global expected maximum           : 6.768976
-Global relative imbalance factor  : 2.256325
+Global load imbalance factor E[I] : 2.256325
+Relative overhead (E[I]-1)        : 125.63%
 ```
 
 As in the previous example, this is a relative imbalance with respect to the ideal four-GPU allocation, not a $125.63\%$ runtime increase relative to node-level or single-GPU execution.
@@ -599,16 +656,16 @@ Using `calculate_actual_imbalance.py`, we evaluate the actual deterministic slot
 - **Node Occupancy Vector ($X_0, \ldots, X_3$):** $[24, 24, 24, 24]$
 - **Ideal Peak Node Load:** $L_{\mathrm{ideal}} = \lceil 96/4 \rceil = 24$
 - **Actual Peak Node Load:** $M_{\mathrm{act}} = 24$
-- **Actual Node Imbalance:** $I_{\mathrm{act}} = 24 / 24 = 1.000000$ (**0.00% overhead — Perfect Balance**)
-- **Theoretical Expected Imbalance:** $\mathbb E[I] \approx 1.213689$ ($21.37\%$ random-key expected overhead)
+- **Actual Node Imbalance Factor:** $I_{\mathrm{act}} = 24 / 24 = 1.000000$ (**0.00% overhead — Perfect Balance**)
+- **Theoretical Expected Imbalance Factor:** $\mathbb E[I] \approx 1.213689$ ($21.37\%$ random-key expected overhead)
 
 #### 2. CLAIX-2023 Single-GPU Scenario ($k=96$ Ranks, $n=8$ Nodes, $g=1$ GPU/Node)
 - **Key sequence:** `input_0_0` through `input_95_0`.
 - **Node Occupancy Vector ($X_0, \ldots, X_7$):** $[14, 10, 10, 14, 10, 14, 14, 10]$
 - **Ideal Peak Node Load:** $L_{\mathrm{ideal}} = \lceil 96/8 \rceil = 12$
 - **Actual Peak Node Load:** $M_{\mathrm{act}} = 14$
-- **Actual Node Imbalance:** $I_{\mathrm{act}} = 14 / 12 \approx 1.166667$ ($16.67\%$ actual overhead)
-- **Theoretical Expected Imbalance:** $\mathbb E[I] \approx 1.428682$ ($42.87\%$ random-key expected overhead)
+- **Actual Node Imbalance Factor:** $I_{\mathrm{act}} = 14 / 12 \approx 1.166667$ ($16.67\%$ actual overhead)
+- **Theoretical Expected Imbalance Factor:** $\mathbb E[I] \approx 1.428682$ ($42.87\%$ random-key expected overhead)
 
 #### 3. CLAIX-2023 Multi-GPU Scenario ($k=96$ Ranks, $n=8$ Nodes, $g=4$ GPUs/Node)
 - **GPU Load Matrix ($8 \times 4$):**
@@ -620,8 +677,8 @@ Using `calculate_actual_imbalance.py`, we evaluate the actual deterministic slot
   ```
 - **Ideal Peak GPU Load:** $L_{\mathrm{ideal,GPU}} = \lceil 24/8 \rceil = 3$
 - **Actual Peak GPU Load:** $M_{\text{act,GPU}} = 4$
-- **Actual GPU Imbalance:** $I_{\mathrm{act,GPU}} = 4 / 3 \approx 1.333333$ ($33.33\%$ actual overhead)
-- **Theoretical Expected GPU Imbalance:** $\mathbb E[I_{\mathrm{global}}] \approx 2.256325$ ($125.63\%$ random-key expected overhead)
+- **Actual GPU Imbalance Factor:** $I_{\mathrm{act,GPU}} = 4 / 3 \approx 1.333333$ ($33.33\%$ actual overhead)
+- **Theoretical Expected GPU Imbalance Factor:** $\mathbb E[I_{\mathrm{global}}] \approx 2.256325$ ($125.63\%$ random-key expected overhead)
 
 #### 4. 100-Rank Multi-GPU Scenario ($k=100$ Ranks, $n=8$ Nodes, $g=4$ GPUs/Node)
 - **GPU Load Matrix ($8 \times 4$):**
@@ -633,20 +690,20 @@ Using `calculate_actual_imbalance.py`, we evaluate the actual deterministic slot
   ```
 - **Ideal Peak GPU Load:** $L_{\mathrm{ideal,GPU}} = \lceil 25/8 \rceil = 4$
 - **Actual Peak GPU Load:** $M_{\text{act,GPU}} = 5$
-- **Actual GPU Imbalance:** $I_{\mathrm{act,GPU}} = 5 / 4 = 1.250000$ ($25.00\%$ actual overhead)
-- **Theoretical Expected GPU Imbalance:** $\mathbb E[I_{\mathrm{global}}] \approx 1.741361$ ($74.14\%$ random-key expected overhead)
+- **Actual GPU Imbalance Factor:** $I_{\mathrm{act,GPU}} = 5 / 4 = 1.250000$ ($25.00\%$ actual overhead)
+- **Theoretical Expected GPU Imbalance Factor:** $\mathbb E[I_{\mathrm{global}}] \approx 1.741361$ ($74.14\%$ random-key expected overhead)
 
 ---
 
 ### 6.3 Summary Comparison Table
 
-| Scenario | $n$ | $k$ | $g$ | $L_{\mathrm{ideal}}$ | Actual Peak ($M_{\text{act}}$) | Actual Imbalance ($I_{\text{act}}$) | Theo. Exp. Imbalance ($\mathbb E[I]$) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **4-Node Baseline** | 4 | 96 | 1 | 24 | 24 | **1.0000 (+0.00%)** | 1.2137 (+21.37%) |
-| **CLAIX-2023 Single GPU** | 8 | 96 | 1 | 12 | 14 | **1.1667 (+16.67%)** | 1.4287 (+42.87%) |
-| **CLAIX-2023 Multi-GPU** | 8 | 96 | 4 | 3 | 4 | **1.3333 (+33.33%)** | 2.2563 (+125.63%) |
-| **100-Rank Single GPU** | 8 | 100 | 1 | 13 | 15 | **1.1538 (+15.38%)** | 1.3651 (+36.51%) |
-| **100-Rank Multi-GPU** | 8 | 100 | 4 | 4 | 5 | **1.2500 (+25.00%)** | 1.7414 (+74.14%) |
+| Scenario | $n$ | $k$ | $g$ | $L_{\mathrm{ideal}}$ | Actual Peak ($M_{\text{act}}$) | Actual Imbalance Factor ($I_{\text{act}}$) | Theo. Exp. Imbalance Factor ($\mathbb E[I]$) | Relative Overhead Actual vs. Theo. |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **4-Node Baseline** | 4 | 96 | 1 | 24 | 24 | **1.0000** | 1.2137 | **+0.00%** vs. +21.37% |
+| **CLAIX-2023 Single GPU** | 8 | 96 | 1 | 12 | 14 | **1.1667** | 1.4287 | **+16.67%** vs. +42.87% |
+| **CLAIX-2023 Multi-GPU** | 8 | 96 | 4 | 3 | 4 | **1.3333** | 2.2563 | **+33.33%** vs. +125.63% |
+| **100-Rank Single GPU** | 8 | 100 | 1 | 13 | 15 | **1.1538** | 1.3651 | **+15.38%** vs. +36.51% |
+| **100-Rank Multi-GPU** | 8 | 100 | 4 | 4 | 5 | **1.2500** | 1.7414 | **+25.00%** vs. +74.14% |
 
 ---
 

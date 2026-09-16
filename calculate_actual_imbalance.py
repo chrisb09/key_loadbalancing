@@ -198,24 +198,38 @@ def print_report(res: dict, verbose: bool = False):
     print(f" Scheme: {key_fmt} | Ranks={ranks} | Inputs/rank={inputs_per_rank} (k={total_k}) | Nodes={n} | GPUs/node={g}")
     print("=" * 68)
 
+    overhead_act_node = (res['actual_I_node'] - 1) * 100
+    overhead_theo_node = (res['theo_I_node'] - 1) * 100
+    lb_act_node = 1.0 / res['actual_I_node'] if res['actual_I_node'] > 0 else 1.0
+    lb_theo_node = 1.0 / res['theo_I_node'] if res['theo_I_node'] > 0 else 1.0
+
     print("\n--- 1. Node-Level Load Metrics ---")
-    print(f" Node Count Vector      : {res['node_counts']}")
-    print(f" Ideal Peak Load (L_ideal) : {res['ideal_node']} requests/node")
-    print(f" Actual Peak Load (M_act)  : {res['actual_M_node']} requests")
-    print(f" Actual Imbalance (I_act)  : {res['actual_I_node']:.6f} ({(res['actual_I_node']-1)*100:.2f}% overhead)")
-    print(f" Expected Peak Load (E[M]) : {res['theo_M_node']:.6f} requests")
-    print(f" Expected Imbalance (E[I]) : {res['theo_I_node']:.6f} ({(res['theo_I_node']-1)*100:.2f}% overhead)")
+    print(f" Node Count Vector          : {res['node_counts']}")
+    print(f" Ideal Peak Load (L_ideal)  : {res['ideal_node']} requests/node")
+    print(f" Actual Peak Load (M_act)   : {res['actual_M_node']} requests")
+    print(f" Actual Imbalance Factor    : {res['actual_I_node']:.6f} (I_act, +{overhead_act_node:.2f}% overhead)")
+    print(f" Actual Load Balance LB     : {lb_act_node:.6f} (fractional imbalance 1-LB = {1.0 - lb_act_node:.6f})")
+    print(f" Expected Peak Load (E[M])  : {res['theo_M_node']:.6f} requests")
+    print(f" Expected Imbalance Factor  : {res['theo_I_node']:.6f} (E[I], +{overhead_theo_node:.2f}% overhead)")
+    print(f" Expected Load Balance LB   : {lb_theo_node:.6f} (fractional imbalance 1-LB = {1.0 - lb_theo_node:.6f})")
 
     if g > 1:
+        overhead_act_gpu = (res['actual_I_gpu'] - 1) * 100
+        overhead_theo_gpu = (res['theo_I_gpu'] - 1) * 100
+        lb_act_gpu = 1.0 / res['actual_I_gpu'] if res['actual_I_gpu'] > 0 else 1.0
+        lb_theo_gpu = 1.0 / res['theo_I_gpu'] if res['theo_I_gpu'] > 0 else 1.0
+
         print("\n--- 2. GPU-Level Multi-GPU Load Metrics ---")
         print(" GPU Load Matrix (Nodes x GPUs):")
         for idx, row in enumerate(res["gpu_counts"]):
             print(f"   Node {idx}: {row}")
-        print(f" Ideal Peak GPU Load (L_ideal,gpu) : {res['ideal_gpu']} requests/GPU")
-        print(f" Actual Peak GPU Load (M_act,gpu)  : {res['actual_M_gpu']} requests")
-        print(f" Actual GPU Imbalance (I_act,gpu)  : {res['actual_I_gpu']:.6f} ({(res['actual_I_gpu']-1)*100:.2f}% overhead)")
-        print(f" Expected Peak GPU Load (E[M_gpu]) : {res['theo_M_gpu']:.6f} requests")
-        print(f" Expected GPU Imbalance (E[I_gpu]) : {res['theo_I_gpu']:.6f} ({(res['theo_I_gpu']-1)*100:.2f}% overhead)")
+        print(f" Ideal Peak GPU Load        : {res['ideal_gpu']} requests/GPU")
+        print(f" Actual Peak GPU Load       : {res['actual_M_gpu']} requests")
+        print(f" Actual GPU Imbalance Factor: {res['actual_I_gpu']:.6f} (I_act,gpu, +{overhead_act_gpu:.2f}% overhead)")
+        print(f" Actual GPU Load Balance LB : {lb_act_gpu:.6f} (fractional imbalance 1-LB = {1.0 - lb_act_gpu:.6f})")
+        print(f" Expected Peak GPU Load     : {res['theo_M_gpu']:.6f} requests")
+        print(f" Expected GPU Imbalance Fac : {res['theo_I_gpu']:.6f} (E[I_gpu], +{overhead_theo_gpu:.2f}% overhead)")
+        print(f" Expected GPU Load Balance  : {lb_theo_gpu:.6f} (fractional imbalance 1-LB = {1.0 - lb_theo_gpu:.6f})")
 
     print("=" * 68)
 
@@ -265,10 +279,10 @@ def run_grid(nodes_list, ranks_list, gpus_list, inputs_per_rank=1, output_file=N
     if max_only and max_res is not None:
         best_n, best_r, best_g = max_res["n"], max_res["ranks"], max_res["g"]
         print("=" * 68)
-        print(" MAXIMUM ACTUAL LOAD IMBALANCE IN GRID SEARCH (--max)")
+        print(" MAXIMUM ACTUAL LOAD IMBALANCE FACTOR IN GRID SEARCH (--max)")
         print(f" Grid Evaluated : {len(nodes_list)} nodes x {len(ranks_list)} ranks x {len(gpus_list)} GPUs ({total_combos} combos)")
         print(f" Highest Combo  : n={best_n} nodes | ranks={best_r} | g={best_g} GPUs/node")
-        print(f" Highest Actual Imbalance: {max_imbalance:.6f} ({(max_imbalance-1)*100:.2f}% overhead)")
+        print(f" Highest Actual Imbalance Factor: {max_imbalance:.6f} (+{(max_imbalance-1)*100:.2f}% overhead)")
         print("=" * 68)
         print()
         print_report(max_res, verbose=verbose)

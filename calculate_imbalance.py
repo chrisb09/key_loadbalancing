@@ -643,35 +643,46 @@ def print_single_report(result, n, k, g):
             f"(p = {layout['p_low']:.12f})"
         )
 
+    overhead_node = (result['exp_I_node'] - 1) * 100
+    lb_node = 1.0 / result['exp_I_node'] if result['exp_I_node'] > 0 else 1.0
+    frac_imb_node = 1.0 - lb_node
+
     print(
         "\n--- 1. Node-level metrics "
         "(all k inputs distributed across n nodes) ---"
     )
     print(
-        f" Ideal Max Load (L_ideal)   : "
+        f" Ideal Max Load (L_ideal)     : "
         f"{result['ideal_node']} calls/node"
     )
     print(
-        f" Exact Expected Max (E[M])  : "
+        f" Exact Expected Max (E[M])    : "
         f"{result['exp_M_node']:.6f} calls"
     )
     print(
-        f" Expected Imbalance (E[I])  : "
-        f"{result['exp_I_node']:.6f} "
-        f"({(result['exp_I_node'] - 1) * 100:.2f}% overhead)"
+        f" Expected Imbalance Factor    : "
+        f"{result['exp_I_node']:.6f} (E[I], +{overhead_node:.2f}% overhead)"
+    )
+    print(
+        f" Load Balance LB (1/E[I])     : "
+        f"{lb_node:.6f} (fractional imbalance 1-LB = {frac_imb_node:.6f})"
     )
 
     if g > 1:
+        overhead_gpu = (result['exp_I_global'] - 1) * 100
+        lb_gpu = 1.0 / result['exp_I_global'] if result['exp_I_global'] > 0 else 1.0
+        frac_imb_gpu = 1.0 - lb_gpu
+
         print(
             f"\n--- 2. Multi-GPU device metrics "
             f"(g={g} modulo streams) ---"
         )
         print(
-            f" Stream sizes               : "
+            f" Stream sizes                 : "
             f"{format_stream_summary(result['stream_sizes'])}"
         )
         print(
-            f" Ideal Load per GPU         : "
+            f" Ideal Load per GPU           : "
             f"{result['ideal_gpu']} calls/GPU"
         )
 
@@ -684,18 +695,21 @@ def print_single_report(result, n, k, g):
 
         for size in sorted(distinct, reverse=True):
             print(
-                f" E[M] for {size:>5} requests     : "
+                f" E[M] for {size:>5} requests       : "
                 f"{distinct[size]:.6f} calls"
             )
 
         print(
-            f" Global Bottleneck E[M_glob]: "
+            f" Global Bottleneck E[M_glob]  : "
             f"{result['exp_M_global']:.6f} calls"
         )
         print(
-            f" Global Imbalance E[I_glob] : "
-            f"{result['exp_I_global']:.6f} "
-            f"({(result['exp_I_global'] - 1) * 100:.2f}% overhead)"
+            f" Global Imbalance Factor      : "
+            f"{result['exp_I_global']:.6f} (E[I_glob], +{overhead_gpu:.2f}% overhead)"
+        )
+        print(
+            f" Global Load Balance LB       : "
+            f"{lb_gpu:.6f} (fractional imbalance 1-LB = {frac_imb_gpu:.6f})"
         )
 
     print("=" * 72)
@@ -747,10 +761,10 @@ def run_grid_search(nodes_list, inputs_list, gpus_list, output_file=None, max_on
     if max_only and max_combo is not None:
         best_n, best_k, best_g = max_combo
         print("=" * 72)
-        print(" MAXIMUM EXPECTED LOAD IMBALANCE IN GRID SEARCH (--max)")
+        print(" MAXIMUM EXPECTED LOAD IMBALANCE FACTOR IN GRID SEARCH (--max)")
         print(f" Grid Evaluated : {len(nodes_list)} nodes x {len(inputs_list)} inputs x {len(gpus_list)} GPUs ({len(results)} combinations)")
         print(f" Highest Combo  : n={best_n} nodes | k={best_k} inputs | g={best_g} GPUs/node")
-        print(f" Highest E[I]   : {max_imbalance:.6f} ({(max_imbalance-1)*100:.2f}% overhead)")
+        print(f" Highest E[I]   : {max_imbalance:.6f} (+{(max_imbalance-1)*100:.2f}% overhead)")
         print("=" * 72)
         print()
         print_single_report(max_result_dict, best_n, best_k, best_g)

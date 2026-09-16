@@ -44,9 +44,9 @@ The benchmark configuration of **48 solver ranks** and **6 database nodes (4 GPU
    A standard 16:9 high-resolution domain (`1920x1080`) decomposes cleanly into an **8 × 6 spatial rank grid**, giving each solver rank an equal sub-domain of `240 × 180` grid cells. Arbitrary rank counts with higher isolated peak ratios (such as 28 ranks) cannot divide standard 16:9 domain resolutions into square/even 2D subdomains.
 
 2. **Unified Testbed for Both Key Schemas**:
-   The highest theoretical load imbalance configuration varies by key naming scheme:
-   - For `water_tile_{r}_0` (Direct SmartSim), `n=6, r=48, g=4` yields an ideal GPU load of 2 requests and an actual peak of 4 requests $\rightarrow$ **100.0% deterministic GPU bottleneck overhead**.
-   - For `input_{r}_0` (CMI SmartSim), `n=6, r=48, g=4` yields an ideal GPU load of 2 requests and an actual peak of 5 requests $\rightarrow$ **150.0% deterministic GPU bottleneck overhead**.
+   The highest theoretical load imbalance factor varies by key naming scheme:
+   - For `water_tile_{r}_0` (Direct SmartSim), `n=6, r=48, g=4` yields an ideal GPU load of 2 requests and an actual peak of 4 requests $\rightarrow$ **load imbalance factor $I=2.00$ (+100.0% deterministic GPU bottleneck overhead)**.
+   - For `input_{r}_0` (CMI SmartSim), `n=6, r=48, g=4` yields an ideal GPU load of 2 requests and an actual peak of 5 requests $\rightarrow$ **load imbalance factor $I=2.50$ (+150.0% deterministic GPU bottleneck overhead)**.
    
    Selecting `n=6, r=48` allowed testing both coupling interfaces simultaneously under a single, highly realistic cluster topology.
 
@@ -59,15 +59,41 @@ All 40/40 jobs in the 10-replicate GPU benchmark suite were completed on a `1920
 
 Per-run medians were calculated across the steady ML steps, and overall medians, means, and standard deviations were computed across the 10 replicates for each condition:
 
-| Terrain Solver Coupling | Input schema | Configuration | Random-key expected imbalance | Deterministic key-pattern imbalance | Control median (using `{...}` prefixes) | Natural median (no hash manipulation) | Measured runtime overhead |
+| Terrain Solver Coupling | Input schema | Configuration | Random-key expected factor $\mathbb{E}[I]$ (overhead) | Deterministic factor $I_{\text{pat}}$ (overhead) | Control median (using `{...}` prefixes) | Natural median (no hash manipulation) | Measured runtime overhead |
 |---|---|---|---:|---:|---:|---:|---:|
-| GPU direct SmartSim | `water_tile_{r}_0` | 6 ML nodes, 48 ranks, 4 GPUs/node | 141.0% | 100.0% | 1632.21 ms ($\sigma=141.4$ ms) | 3167.15 ms ($\sigma=6.4$ ms) | **94.04%** |
-| GPU CMI SmartSim | `input_{r}_0` | 6 ML nodes, 48 ranks, 4 GPUs/node | 141.0% | 150.0% | 1641.97 ms ($\sigma=134.1$ ms) | 3967.10 ms ($\sigma=23.1$ ms) | **141.61%** |
+| GPU direct SmartSim | `water_tile_{r}_0` | 6 ML nodes, 48 ranks, 4 GPUs/node | 2.41 (+141.0%) | 2.00 (+100.0%) | 1632.21 ms ($\sigma=141.4$ ms) | 3167.15 ms ($\sigma=6.4$ ms) | **94.04%** |
+| GPU CMI SmartSim | `input_{r}_0` | 6 ML nodes, 48 ranks, 4 GPUs/node | 2.41 (+141.0%) | 2.50 (+150.0%) | 1641.97 ms ($\sigma=134.1$ ms) | 3967.10 ms ($\sigma=23.1$ ms) | **141.61%** |
 
 ### Key Observations:
-1. **Direct SmartSim**: Measured overhead of **94.04%** matches the theoretical 100.0% deterministic GPU bottleneck overhead remarkably closely.
-2. **CMI SmartSim**: Measured overhead of **141.61%** matches the theoretical 150.0% deterministic GPU bottleneck overhead remarkably closely.
-3. The deterministic hash-tag control (`SMARTSIM_BALANCED_KEYS=1`) eliminated key load imbalance in both cases, reducing steady ML inference step latency from ~3.17s to ~1.63s for Direct SmartSim, and from ~3.97s to ~1.64s for CMI SmartSim.
+1. **Direct SmartSim**: Measured overhead of **94.04%** matches the theoretical **100.0%** deterministic bottleneck overhead ($I_{\text{pat}}=2.00$ vs ideal $1.00$) remarkably closely.
+2. **CMI SmartSim**: Measured overhead of **141.61%** matches the theoretical **150.0%** deterministic bottleneck overhead ($I_{\text{pat}}=2.50$ vs ideal $1.00$) remarkably closely.
+3. The deterministic hash-tag control (`SMARTSIM_BALANCED_KEYS=1`) eliminated key load imbalance in both cases (restoring $I=1.00$), reducing steady ML inference step latency from ~3.17s to ~1.63s for Direct SmartSim, and from ~3.97s to ~1.64s for CMI SmartSim.
+
+## CPU Key-Placement Benchmark Results (192x108 Resolution, 48 Ranks, 8 CPU DB Nodes)
+
+A CPU-only analog of the GPU benchmark (`submit_key_balancing_max_cpu.sh`)
+compares tagged control against natural first-input keys on 48 solver ranks
+(8x6 grid, 192x108 domain) across 8 database nodes with 24 CPU cores each
+(single CPU stream, no GPUs), for Direct SmartSim and CMI SmartSim.
+
+Under this topology the ideal node load is `ceil(48/8) = 6` requests per step.
+The deterministic key pattern places a peak of 11 requests on the busiest
+nodes for both schemas, giving a deterministic load imbalance factor of `11/6 = 1.833`
+(+83.3% overhead over ideal). The random-key expectation is `E[I] = 1.615` (+61.5% overhead
+over ideal).
+
+| Terrain Solver Coupling | Input schema | Configuration | Random-key expected factor $\mathbb{E}[I]$ (overhead) | Deterministic factor $I_{\text{pat}}$ (overhead) | Control median (`{...}`) | Natural median | Measured runtime overhead |
+|---|---|---|---:|---:|---:|---:|---:|
+| CPU direct SmartSim | `water_tile_{r}_0` | 8 ML nodes, 48 ranks, 24 cores/node | 1.62 (+61.5%) | 1.83 (+83.3%) | 3350.01 ms | 3854.55 ms | **15.06%** |
+| CPU CMI SmartSim | `input_{r}_0` | 8 ML nodes, 48 ranks, 24 cores/node | 1.62 (+61.5%) | 1.83 (+83.3%) | 2996.83 ms | 3978.37 ms | **32.75%** |
+
+### Key Observations:
+1. Unlike the GPU runs, the measured CPU runtime overhead (15.1% direct, 32.8%
+   CMI) is well below the deterministic key-pattern request overhead (+83.3%),
+   indicating the request-count imbalance does not translate one-to-one into
+   runtime on the CPU backend.
+2. The tagged control still shortens steady ML step latency in both cases
+   (3854.55 -> 3350.01 ms direct; 3978.37 -> 2996.83 ms CMI).
 
 ## 96-Core Exclusive CPU ML Scaling & Threading Strategy Comparison (96 Ranks, 1440x960 Resolution, 3 Replicates)
 

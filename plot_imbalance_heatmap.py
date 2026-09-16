@@ -86,7 +86,7 @@ def plot_heatmap(csv_file, x_axis, y_axis, output_file="heatmap.png",
         else:
             value_col = df.columns[-1]
         default_cbar = 'Actual Load Imbalance Factor I'
-        title_type = "Actual Load Imbalance"
+        title_type = "Actual Load Imbalance Factor"
     else:
         if 'theo_i_gpu' in df.columns and (('g' in df.columns and df['g'].iloc[0] > 1) or 'theo_i_node' not in df.columns):
             value_col = 'theo_i_gpu'
@@ -99,7 +99,7 @@ def plot_heatmap(csv_file, x_axis, y_axis, output_file="heatmap.png",
         else:
             value_col = df.columns[-1]
         default_cbar = 'Expected Load Imbalance Factor E[I]'
-        title_type = "Expected Load Imbalance"
+        title_type = "Expected Load Imbalance Factor"
 
     cbar_text = cbar_label if cbar_label else default_cbar
 
