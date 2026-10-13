@@ -185,6 +185,25 @@ def print_summary_tables(results: dict, title: str = "10-REPLICATE BENCHMARK RES
             overhead = ((n_stat['median'] / c_stat['median']) - 1.0) * 100.0
             print(f"  {name:20s}: Control = {c_stat['median']:.2f} ms | Natural = {n_stat['median']:.2f} ms | Overhead = {overhead:.2f}%")
 
+def print_interface_overhead(results: dict):
+    """Direct-vs-CMI cross-path interface overhead for the single-shard A/B."""
+    direct_runs = results.get(('direct', 'balanced_control'), [])
+    cmi_runs = results.get(('cpp', 'balanced_control'), [])
+    if not direct_runs or not cmi_runs:
+        print("\n[cross-path] Insufficient data for Direct-vs-CMI overhead.")
+        return
+    direct_med = float(np.median([r['run_median'] for r in direct_runs]))
+    cmi_med = float(np.median([r['run_median'] for r in cmi_runs]))
+    overhead = (cmi_med / direct_med - 1.0) * 100.0 if direct_med > 0 else float('nan')
+    print("\n" + "="*85)
+    print(" CROSS-PATH INTERFACE OVERHEAD (Direct vs CMI, single-shard A/B)")
+    print("="*85)
+    print(f"  Direct SmartSim : {direct_med:.2f} ms  (n={len(direct_runs)} runs)")
+    print(f"  CMI SmartSim    : {cmi_med:.2f} ms  (n={len(cmi_runs)} runs)")
+    print(f"  Interface overhead: {overhead:+.2f}%")
+    print("="*85)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Analyze replicate or scaling logs.")
     parser.add_argument("--job-list", type=Path, default=Path("gpu_replicates_jobs.txt"), help="Path to text file containing job submissions mapping")
@@ -239,12 +258,23 @@ def main():
             csv_out = args.csv_out or Path("cpu_96core_scaling_summary.csv")
             analyze_scaling(jobs_info, csv_out=csv_out, raw_csv_out=args.raw_csv_out)
         else:
-            if "cpu" in filename:
+            if "iface_2node" in filename:
+                if "cpu" in filename:
+                    title = "2-Node Standalone CPU Interface-Overhead (384x216, 48 Ranks, 1 DB Node / 96 Cores)"
+                else:
+                    title = "2-Node Standalone GPU Interface-Overhead (1920x1080, 48 Ranks, 1 DB Node / 4 GPUs)"
+            elif "cpu_cmi" in filename:
+                title = "10-Replicate CPU Benchmark Results (384x216, 48 Ranks, 8 DB Nodes / 96 Cores per Node)"
+            elif "gpu_cmi" in filename:
+                title = "10-Replicate GPU Benchmark Results (1920x1080, 48 Ranks, 6 DB Nodes / 24 GPUs)"
+            elif "cpu" in filename:
                 title = "10-Replicate CPU Benchmark Results (216x144, 24 Ranks, 6 DB Nodes / 24 Cores per Node)"
             else:
                 title = "10-Replicate GPU Benchmark Results (1920x1080, 48 Ranks, 6 DB Nodes / 24 GPUs)"
             results = analyze_job_mapping(jobs_info)
             print_summary_tables(results, title=title)
+            if "iface_2node" in filename:
+                print_interface_overhead(results)
     else:
         print(f"Job list file not found: {args.job_list}", file=sys.stderr)
 

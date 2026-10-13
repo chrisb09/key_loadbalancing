@@ -15,14 +15,27 @@ Examples:
 
 import argparse
 import sys
+from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 
+# Add thesis_style search path (read-only import from gitlab/sourcecode)
+thesis_src = Path.home() / "Master-Thesis" / "gitlab" / "sourcecode"
+if thesis_src.exists():
+    sys.path.insert(0, str(thesis_src))
+
+try:
+    import thesis_style as ts
+    ts.apply()
+    HAS_THESIS_STYLE = True
+except Exception:
+    HAS_THESIS_STYLE = False
+
 
 def plot_heatmap(csv_file, x_axis, y_axis, output_file="heatmap.png",
                  fixed_param_val=None, cmap="YlOrRd", annot=True, fmt=".3f", title=None,
-                 use_actual=False, metric="auto", cbar_label=None):
+                 use_actual=False, metric="auto", cbar_label=None, annot_size=None):
     # Load CSV
     try:
         df = pd.read_csv(csv_file)
@@ -109,7 +122,22 @@ def plot_heatmap(csv_file, x_axis, y_axis, output_file="heatmap.png",
     # Sort index descending so y-axis values increase upwards
     pivot = pivot.sort_index(ascending=False)
 
-    plt.figure(figsize=(8, 6))
+    # Adaptive annotation font size based on matrix grid size
+    num_rows, num_cols = pivot.shape
+    if annot_size is None:
+        if num_rows > 15 or num_cols > 15:
+            effective_annot_size = 6.0
+        elif num_rows > 7 or num_cols > 7:
+            effective_annot_size = 7.5
+        elif num_rows > 4 or num_cols > 4:
+            effective_annot_size = 8.5
+        else:
+            effective_annot_size = 9.5
+    else:
+        effective_annot_size = annot_size
+
+    # Target 5.9055 in textwidth
+    plt.figure(figsize=(5.9, 4.6))
     
     # Plot heatmap
     ax = sns.heatmap(
@@ -118,33 +146,110 @@ def plot_heatmap(csv_file, x_axis, y_axis, output_file="heatmap.png",
         fmt=fmt,
         cmap=cmap,
         linewidths=0.5,
+        annot_kws={'size': effective_annot_size},
         cbar_kws={'label': cbar_text}
     )
 
     # Labels and Titles
     param_names = {'n': 'ML Nodes (n)', 'k': 'Concurrent Inputs (k)', 'g': 'GPUs per Node (g)'}
     
-    ax.set_xlabel(param_names.get(x_axis, x_axis.upper()), fontsize=12, fontweight='bold')
-    ax.set_ylabel(param_names.get(y_axis, y_axis.upper()), fontsize=12, fontweight='bold')
+    ax.set_xlabel(param_names.get(x_axis, x_axis.upper()), fontsize=9.5)
+    ax.set_ylabel(param_names.get(y_axis, y_axis.upper()), fontsize=9.5)
+    ax.tick_params(axis='both', labelsize=8.5)
+
+    # Format colorbar label size
+    cbar_ax = ax.figure.axes[-1]
+    cbar_ax.yaxis.label.set_size(9.0)
+    cbar_ax.tick_params(labelsize=8.0)
 
     if title:
-        ax.set_title(title, fontsize=14, pad=12)
+        ax.set_title(title, fontsize=10.0, pad=10)
     else:
-        ax.set_title(f"{title_type} Heatmap ({param_names.get(z_axis, z_axis.upper())} = {z_val})", fontsize=13, pad=12)
+        ax.set_title(f"{title_type} ({param_names.get(z_axis, z_axis.upper())} = {z_val})", fontsize=10.0, pad=10)
 
     plt.tight_layout()
-    plt.savefig(output_file, dpi=300)
+    out_path = Path(output_file)
+    if HAS_THESIS_STYLE:
+        stem = out_path.parent / out_path.stem
+        ts.save(plt.gcf(), stem)
+    else:
+        plt.savefig(output_file, dpi=300)
     plt.close()
     print(f"Heatmap ({title_type}, column '{value_col}') successfully saved to '{output_file}'.")
+
+
+def plot_dual_heatmap(csv_file="actual_results.csv", output_file="lbwork_heatmap_dual.png",
+                      cmap="viridis", vmin=0.30, vmax=1.00, annot_size=6.8):
+    """Generates 2-panel heatmap: g=1 vs g=4 side-by-side with common LB_work colorbar.
+
+    The colorbar mesh is deliberately left rasterised by seaborn (it draws it as an
+    image to avoid hairline white gaps between the gradient segments); only the
+    heatmap meshes remain vector. Include the resulting ``.pdf`` in the thesis,
+    exactly like the existing ``gpu_numa_bandwidth`` heatmap.
+    """
+    df = pd.read_csv(csv_file)
+
+    df_g1 = df[df["g"] == 1].copy()
+    df_g1["lb_work"] = df_g1["ideal_node"] / df_g1["actual_M_node"]
+    p1 = df_g1.pivot(index="k", columns="n", values="lb_work").sort_index(ascending=False)
+    p1.index.name = None
+    p1.columns.name = None
+
+    df_g4 = df[df["g"] == 4].copy()
+    df_g4["lb_work"] = df_g4["ideal_gpu"] / df_g4["actual_M_gpu"]
+    p4 = df_g4.pivot(index="k", columns="n", values="lb_work").sort_index(ascending=False)
+    p4.index.name = None
+    p4.columns.name = None
+
+    fig, axes = plt.subplots(1, 2, figsize=(5.9055, 3.2), sharey=True)
+    fig.subplots_adjust(left=0.10, right=0.86, bottom=0.15, top=0.88, wspace=0.12)
+    cbar_ax = fig.add_axes([0.88, 0.15, 0.025, 0.73])
+
+    annot_kws = {"size": annot_size}
+
+    sns.heatmap(p1, ax=axes[0], annot=True, fmt=".2f", cmap=cmap, vmin=vmin, vmax=vmax,
+                cbar=False, linewidths=0.8, linecolor="white", annot_kws=annot_kws)
+    axes[0].set_title("Devices per Node ($g = 1$)", fontsize=9.5, pad=8)
+    axes[0].set_xlabel("Database Nodes ($n$)", fontsize=9.0)
+    axes[0].set_ylabel("Concurrent Inputs ($k$)", fontsize=9.0)
+    axes[0].tick_params(axis="both", labelsize=8.0)
+    axes[0].grid(False)
+
+    sns.heatmap(p4, ax=axes[1], annot=True, fmt=".2f", cmap=cmap, vmin=vmin, vmax=vmax,
+                cbar_ax=cbar_ax, cbar_kws={"label": r"Workload Balance $\mathrm{LB}_{\mathrm{work}}$"},
+                linewidths=0.8, linecolor="white", annot_kws=annot_kws)
+    axes[1].set_title("Devices per Node ($g = 4$)", fontsize=9.5, pad=8)
+    axes[1].set_xlabel("Database Nodes ($n$)", fontsize=9.0)
+    axes[1].set_ylabel("")
+    axes[1].tick_params(axis="both", labelsize=8.0)
+    axes[1].grid(False)
+
+    cbar_ax.yaxis.label.set_size(9.0)
+    cbar_ax.tick_params(labelsize=8.0)
+    cbar_ax.grid(False)
+    cbar_ax.minorticks_off()
+
+    out_path = Path(output_file)
+    if HAS_THESIS_STYLE:
+        stem = out_path.parent / out_path.stem
+        ts.save(fig, stem)
+    else:
+        plt.savefig(output_file, dpi=300)
+    plt.close()
+    print(f"Dual heatmap successfully saved to '{output_file}'.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Generates a matplotlib/seaborn heatmap of Redis sharding load imbalance from a grid CSV."
     )
-    parser.add_argument("csv_file", type=str, help="Path to input CSV file generated by calculate_imbalance.py or calculate_actual_imbalance.py")
-    parser.add_argument("x_axis", type=str, choices=['n', 'k', 'g', 'N', 'K', 'G'], help="Parameter for X-axis (n, k, or g)")
-    parser.add_argument("y_axis", type=str, choices=['n', 'k', 'g', 'N', 'K', 'G'], help="Parameter for Y-axis (n, k, or g)")
+    parser.add_argument("csv_file", type=str, nargs="?", default="actual_results.csv",
+                        help="Path to input CSV file generated by calculate_imbalance.py or calculate_actual_imbalance.py")
+    parser.add_argument("x_axis", type=str, nargs="?", default=None, choices=['n', 'k', 'g', 'N', 'K', 'G', None],
+                        help="Parameter for X-axis (n, k, or g)")
+    parser.add_argument("y_axis", type=str, nargs="?", default=None, choices=['n', 'k', 'g', 'N', 'K', 'G', None],
+                        help="Parameter for Y-axis (n, k, or g)")
+    parser.add_argument("--dual", action="store_true", help="Generate side-by-side dual heatmap (g=1 vs g=4) for LB_work")
     
     parser.add_argument("-o", "--output", type=str, default="heatmap.png", help="Output file path (e.g. heatmap.png, heatmap.pdf). Default: heatmap.png")
     parser.add_argument("--n", type=int, default=None, help="Fix value of n if it's the 3rd parameter")
@@ -157,10 +262,23 @@ if __name__ == "__main__":
     
     parser.add_argument("--no-annot", "--no-numbers", "--hide-numbers", "--no-text", dest="no_annot", action="store_true", help="Hide numerical text annotations inside heatmap cells (useful for large matrices)")
     parser.add_argument("--fmt", type=str, default=".3f", help="Format string for annotations (e.g. .2f, .3f). Default: .3f")
+    parser.add_argument("--annot-size", type=float, default=None, help="Explicit font size for heatmap cell annotations")
     parser.add_argument("--title", type=str, default=None, help="Custom title for the heatmap plot")
     parser.add_argument("--cbar-label", type=str, default=None, help="Custom label for the colorbar")
 
     args = parser.parse_args()
+
+    if args.dual:
+        plot_dual_heatmap(
+            csv_file=args.csv_file,
+            output_file=args.output if args.output != "heatmap.png" else "lbwork_heatmap_dual.png",
+            cmap=args.cmap if args.cmap != "YlOrRd" else "viridis",
+            annot_size=args.annot_size if args.annot_size else 6.8,
+        )
+        sys.exit(0)
+
+    if not args.x_axis or not args.y_axis:
+        parser.error("x_axis and y_axis are required unless using --dual.")
 
     x_param = args.x_axis.lower()
     y_param = args.y_axis.lower()
@@ -180,5 +298,6 @@ if __name__ == "__main__":
         title=args.title,
         use_actual=args.actual,
         metric=args.metric,
-        cbar_label=args.cbar_label
+        cbar_label=args.cbar_label,
+        annot_size=args.annot_size,
     )

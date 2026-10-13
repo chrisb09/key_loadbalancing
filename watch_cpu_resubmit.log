@@ -1,0 +1,37 @@
+[Mi 30. Sep 10:57:20 CEST 2026] CPU validation watcher started (job 4544555)
+[Mi 30. Sep 15:23:12 CEST 2026] validation job 4544555: state=FAILED, ML STEP_TIMING lines=0
+0
+[Mi 30. Sep 15:23:12 CEST 2026] Config fix validated. Resubmitting CPU CMI 10-replicate chain...
+========================================================================
+ Submitting CPU CMI 10-Replicate Benchmark Suite (20 jobs in chain)
+ Account: rwth2150 | Partition: c23mm (exclusive 9 nodes)
+ Grid: 384x216 (4x work) | Ranks: 48 (8x6)
+ DB Nodes: 8 (96 cores/node) | TPQ=6 | Intra=16
+ Replicates: 10 (4 steady ML steps per run)
+========================================================================
+[1/20] Submitted rep 1 cpp balanced_control: Job ID 4553017
+[2/20] Submitted rep 1 cpp natural: Job ID 4553018
+[3/20] Submitted rep 2 cpp natural: Job ID 4553019
+[4/20] Submitted rep 2 cpp balanced_control: Job ID 4553021
+[5/20] Submitted rep 3 cpp balanced_control: Job ID 4553022
+[6/20] Submitted rep 3 cpp natural: Job ID 4553023
+[7/20] Submitted rep 4 cpp natural: Job ID 4553024
+[8/20] Submitted rep 4 cpp balanced_control: Job ID 4553025
+[9/20] Submitted rep 5 cpp balanced_control: Job ID 4553026
+[10/20] Submitted rep 5 cpp natural: Job ID 4553027
+[11/20] Submitted rep 6 cpp natural: Job ID 4553028
+[12/20] Submitted rep 6 cpp balanced_control: Job ID 4553029
+[13/20] Submitted rep 7 cpp balanced_control: Job ID 4553030
+[14/20] Submitted rep 7 cpp natural: Job ID 4553031
+[15/20] Submitted rep 8 cpp natural: Job ID 4553032
+[16/20] Submitted rep 8 cpp balanced_control: Job ID 4553033
+[17/20] Submitted rep 9 cpp balanced_control: Job ID 4553034
+[18/20] Submitted rep 9 cpp natural: Job ID 4553035
+[19/20] Submitted rep 10 cpp natural: Job ID 4553037
+[20/20] Submitted rep 10 cpp balanced_control: Job ID 4553038
+========================================================================
+ All 20 CPU replicate jobs submitted successfully.
+ Manifest saved to: /rwthfs/rz/cluster/hpcwork/ro092286/smartsim/mini_app/cpu_cmi_replicates_jobs.txt
+                    /rwthfs/rz/cluster/hpcwork/ro092286/smartsim/key_loadbalancing/cpu_cmi_replicates_jobs.txt
+========================================================================
+[Mi 30. Sep 15:23:28 CEST 2026] new CPU chain job IDs: 4553017,4553018,4553019,4553021,4553022,4553023,4553024,4553025,4553026,4553027,4553028,4553029,4553030,4553031,4553032,4553033,4553034,4553035,4553037,4553038
